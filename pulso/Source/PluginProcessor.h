@@ -8,7 +8,8 @@
 #include "dsp/ScopeBuffer.h"
 
 class PulsoProcessor : public juce::AudioProcessor,
-                       private juce::Timer
+                       private juce::Timer,
+                       private juce::ValueTree::Listener
 {
 public:
     PulsoProcessor();
@@ -67,6 +68,14 @@ public:
     enum class LinkStatus { off, none, active, wait };
     LinkStatus getLinkStatus() const { return (LinkStatus) linkStatus.load(); }
 
+    // ---- presets ----
+    static juce::File getPresetDirectory();
+    bool savePreset (const juce::File&);
+    bool loadPreset (const juce::File&);
+    juce::String getPresetName() const;
+    juce::File getPresetFile() const;
+    bool isDirty() const { return dirty.load(); }
+
     // ---- MIDI helpers ----
     void requestPanic()    { panicRequested.store (true); }
     void requestTestNote() { testNoteRequested.store (true); }
@@ -85,6 +94,9 @@ public:
 private:
     void timerCallback() override;
     void updateLinkTargets();
+    std::unique_ptr<juce::XmlElement> createStateXml();
+    void applyStateXml (const juce::XmlElement&);
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override { dirty.store (true); }
 
     struct Voice
     {
@@ -152,6 +164,10 @@ private:
     struct NoteOff { int note = 0, channel = 1; juce::int64 dueSample = 0; bool active = false; };
     std::array<NoteOff, 64> noteOffs {};
     std::atomic<bool> panicRequested { false }, testNoteRequested { false };
+
+    // presets
+    juce::File presetFile;
+    std::atomic<bool> dirty { false };
 
     // LINK
     std::shared_ptr<LinkHub::Endpoint> endpoint;

@@ -6,12 +6,12 @@
 #include "ui/MatrixView.h"
 #include "ui/SlotPanel.h"
 
-// Compact parameter box: title + value. Choice = popup menu, bool = toggle,
-// float = horizontal drag bar (double-click resets).
-class ParamChip : public juce::Component, public juce::SettableTooltipClient
+// Steel-blue parameter box: small label on top, bold value below.
+// Choice = popup menu, bool = toggle, frequency = drag bar; or fully custom.
+class ParamBox : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    ParamChip (PulsoProcessor&, const juce::String& title);
+    ParamBox (PulsoProcessor&, const juce::String& title);
     void setParameter (const juce::String& paramId);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -19,9 +19,12 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
-    std::function<void()> onClickOverride;   // e.g. ART opens a panel
+    std::function<void()> onClick;                                       // replaces the default action
+    std::function<juce::String()> valueText;                             // custom value text
+    std::function<void (juce::Graphics&, juce::Rectangle<float>)> customPaint;
 
 private:
+    bool isFrequency() const;
     PulsoProcessor& proc;
     juce::String title;
     juce::RangedAudioParameter* param = nullptr;
@@ -29,8 +32,7 @@ private:
     float value = 0.0f, dragStart = 0.0f;
 };
 
-// FOCUS: knob position = centre of the colour range, wheel = width,
-// click without dragging = on/off.
+// FOCUS knob: pointer = centre of the colour range, wheel = width, click = on/off.
 class FocusKnob : public juce::Slider
 {
 public:
@@ -43,7 +45,8 @@ private:
     PulsoProcessor& proc;
 };
 
-class LevelMeter : public juce::Component
+// Segmented LED meters "I" / "O".
+class LedMeter : public juce::Component
 {
 public:
     void setLevels (float in, float out);
@@ -52,7 +55,15 @@ private:
     float levels[2] {}, holds[2] {};
 };
 
-// Plain component whose painting is delegated (lets the scaled content draw its own background).
+// Slot button: click selects, double-click mutes.
+class SlotButton : public juce::TextButton
+{
+public:
+    using juce::TextButton::TextButton;
+    std::function<void()> onDoubleClick;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onDoubleClick) onDoubleClick(); }
+};
+
 struct Canvas : public juce::Component
 {
     std::function<void (juce::Graphics&)> painter;
@@ -68,45 +79,46 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int baseW = 1040, baseH = 650;
+    static constexpr int baseW = 1008, baseH = 590;
 
 private:
     void timerCallback() override;
-    void selectSlot (int s);
-    void showSamplesMenu();
-    void showLinkMenu();
-    void showCallOut (std::unique_ptr<juce::Component>, juce::Component& target);
-    void setScale (float s);
     void paintContent (juce::Graphics&);
+    void selectSlot (int s);
+    void showSamplesMenu (juce::Component& target);
+    void showLinkMenu (juce::Component& target);
+    void showExtraMenu();
+    void showPresetMenu();
+    void showArtMenu();
+    void showCallOut (std::unique_ptr<juce::Component>, juce::Component& target);
+    void editName();
+    void setParamValue (const juce::String& id, float value);
 
     struct Knob
     {
         juce::Slider* slider = nullptr;
         juce::String name;
         juce::Rectangle<int> area;
-        juce::RangedAudioParameter* param = nullptr;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
     };
 
     PulsoProcessor& proc;
     PulsoLook look;
-    juce::TooltipWindow tooltips { this, 600 };
+    juce::TooltipWindow tooltips { this, 700 };
+    bool helpOn = false;
 
-    Canvas content;                       // everything lives here; scaled as a whole
-    float scale = 1.0f;
+    Canvas content;
 
     // header
-    juce::TextEditor nameEditor;
-    juce::TextButton liveBtn { "LIVE" }, studioBtn { "STUDIO" }, linkBtn { "LINK" }, artBtn { "ART" },
-                     midiBtn { "MIDI OUT" }, samplesBtn { "SAMPLES" };
-    std::unique_ptr<juce::ParameterAttachment> modeAtt;
-    juce::ComboBox scaleBox;
+    juce::TextButton presetPill, liveBtn { "LIVE" }, linkBtn { "LINK" }, extraBtn { "EXTRA" }, samplesBtn { "SAMPLES" };
 
     // strip
     MatrixView matrix;
-    juce::OwnedArray<juce::TextButton> slotBtns;
+    juce::TextButton trimBtn { "TRIM" }, artBtn { "ART OFF" }, typeBtn { "WAV" }, vBtn { "V" }, rBtn { "R" };
+    juce::OwnedArray<SlotButton> slotBtns;
     SlotPanel slotPanel;
-    ParamChip rrModeChip, rrResetChip, mapChip, trimChip, hpfChip, lpfChip, phaseChip, artChip;
+    ParamBox rrModeBox, rrResetBox, phaseBox, linkBox, hpfBox, lpfBox, waveBox, nameBox;
+    std::unique_ptr<juce::TextEditor> nameEditor;
     int selectedSlot = 0;
     std::array<int, kNumSlots> lastFlash {};
     std::array<float, kNumSlots> flashGlow {};
@@ -118,10 +130,14 @@ private:
     juce::Slider inputK, thresholdK, holdK, levelingK, mixK, outputK;
     FocusKnob focusK;
     std::vector<Knob> knobs;
-    LevelMeter meter;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> focusAtt;
+    LedMeter meter;
+    juce::TextButton helpBtn { "?" };
 
     std::unique_ptr<juce::FileChooser> chooser;
+
+    // WAVE box cache
+    const SampleData* waveSample = nullptr;
+    std::vector<float> waveEnvelope;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PulsoEditor)
 };

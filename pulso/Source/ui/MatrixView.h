@@ -38,8 +38,10 @@ private:
     juce::Rectangle<float> gridArea() const;
     juce::Rectangle<float> rangeBar() const;
     juce::Rectangle<float> maskBar() const;
+    juce::Rectangle<float> expandHandle() const;
     int cellAt (juce::Point<float>) const;          // -1 if none
     int columnAt (float x) const;
+    void getDims (int& cols, int& rows) const;      // displayed size (adapts to the loaded layout)
     void setIntParam (const juce::String& id, int value);
 
     PulsoProcessor& proc;
@@ -47,7 +49,7 @@ private:
     int hoverCell = -1, dragFrom = -1, dragTarget = -1;
     int draggingRange = 0;                           // 0 none, 1 lo, 2 hi
     int paintMaskValue = -1;                         // when painting the column strip
-    bool dragHover = false, dragged = false;
+    bool dragHover = false, dragged = false, expanded = false;
     int lastFlash = 0, flashCell = -1;
     float flash = 0.0f;
 };

@@ -15,6 +15,7 @@ struct ScopeBuffer
     {
         int64_t sample = 0;     // output-timeline sample index
         float   velocity = 0;   // 0..1 after leveling
+        float   peak = 0;       // linear peak of the hit (input gained)
         float   colour = 0.5f;  // FOCUS colour
         int     holdSamples = 0;
         int8_t  status = 0;     // 0 accepted, 1 rejected by FOCUS, 2 rejected by LINK

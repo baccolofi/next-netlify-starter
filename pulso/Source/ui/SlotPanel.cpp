@@ -18,26 +18,14 @@ RangedAudioParameter* VelCurveView::param (const char* name) const
 
 void VelCurveView::paint (Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (6.0f, 4.0f);
-    g.setColour (Pal::bg);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
+    auto r = getLocalBounds().toFloat().reduced (8.0f, 5.0f);
 
     const float mid   = proc.apvts.getRawParameterValue (pid::slot (slot, "velMid"))->load();
     const float sharp = proc.apvts.getRawParameterValue (pid::slot (slot, "velSharp"))->load();
 
-    // layer boundaries of the playable columns
-    int n = 0;
-    if (auto c = proc.getSlotContent (slot))
-    {
-        const int lo = (int) proc.apvts.getRawParameterValue (pid::slot (slot, "rangeLo"))->load() - 1;
-        const int hi = (int) proc.apvts.getRawParameterValue (pid::slot (slot, "rangeHi"))->load() - 1;
-        const uint16 mask = proc.getColumnMask (slot);
-        for (int col = jmin (lo, hi); col <= jmax (lo, hi); ++col)
-            if (((mask >> col) & 1) && c->columnHasPlayable (col)) ++n;
-    }
-    g.setColour (Pal::line);
-    for (int k = 1; k < n; ++k)
-        g.drawHorizontalLine ((int) (r.getBottom() - r.getHeight() * (float) k / (float) n), r.getX(), r.getRight());
+    // baseline
+    g.setColour (Pal::redDim.withAlpha (0.6f));
+    g.drawHorizontalLine ((int) r.getBottom(), r.getX(), r.getRight());
 
     Path p;
     for (int i = 0; i <= 64; ++i)
@@ -46,16 +34,10 @@ void VelCurveView::paint (Graphics& g)
         const Point<float> pt (r.getX() + v * r.getWidth(), r.getBottom() - velocityCurve (v, mid, sharp) * r.getHeight());
         if (i == 0) p.startNewSubPath (pt); else p.lineTo (pt);
     }
-    g.setColour (Pal::accent);
+    g.setColour (Pal::red.withAlpha (0.25f));
+    g.strokePath (p, PathStrokeType (5.0f));
+    g.setColour (Pal::red);
     g.strokePath (p, PathStrokeType (2.0f));
-
-    // bend handle
-    const Point<float> h (r.getX() + mid * r.getWidth(), r.getBottom() - velocityCurve (mid, mid, sharp) * r.getHeight());
-    g.fillEllipse (Rectangle<float> (7.0f, 7.0f).withCentre (h));
-
-    g.setColour (Pal::dim);
-    g.setFont (Pal::font (10.0f));
-    g.drawText (n > 0 ? String (n) + " layers" : "no layers", getLocalBounds().reduced (6, 3), Justification::bottomRight);
 }
 
 void VelCurveView::mouseDown (const MouseEvent&)
@@ -104,22 +86,27 @@ SlotMixer::SlotMixer (PulsoProcessor& p) : proc (p)
 {
     for (auto* s : { &gain, &pan, &pitch })
         addAndMakeVisible (*s);
-    gain.setTextValueSuffix (" dB");
-    gain.setColour (Slider::textBoxTextColourId, Pal::text);
+    gain.getProperties().set ("barColour", (int64) Pal::redFill.getARGB());
+    gain.setTooltip ("Slot GAIN (after sample selection, does not change trigger sensitivity). Double-click resets.");
+    gain.onValueChange = [this] { repaint(); };
     pan.setTooltip ("PAN (double-click resets)");
     pitch.setTooltip ("PITCH +/- 6 semitones (Shift-drag for fine, double-click resets)");
-    pitch.getProperties().set ("accent", (int64) Pal::hit.getARGB());
-    pan.onValueChange = pitch.onValueChange = [this] { repaint(); };
+    for (auto* k : { &pan, &pitch })
+    {
+        k->getProperties().set ("valueColour", (int64) Pal::red.getARGB());
+        k->getProperties().set ("ringColour", (int64) Pal::redDim.getARGB());
+        k->setVelocityModeParameters (1.0, 1, 0.1, true, ModifierKeys::shiftModifier);
+    }
 
     for (auto* b : { &mute, &solo })
     {
         addAndMakeVisible (*b);
         b->setClickingTogglesState (true);
+        b->getProperties().set ("outline", (int64) Pal::red.getARGB());
+        b->getProperties().set ("fillOn", (int64) Pal::redFill.getARGB());
+        b->setColour (TextButton::textColourOffId, Pal::red);
+        b->setColour (TextButton::textColourOnId, Colours::black);
     }
-    mute.setColour (TextButton::buttonOnColourId, Pal::reject);
-    solo.setColour (TextButton::buttonOnColourId, Pal::hit);
-    mute.setColour (TextButton::textColourOffId, Pal::dim);
-    solo.setColour (TextButton::textColourOffId, Pal::dim);
     setSlot (0);
 }
 
@@ -147,45 +134,52 @@ void SlotMixer::setSlot (int s)
 
 void SlotMixer::resized()
 {
-    auto r = getLocalBounds().reduced (4);
-    gain.setBounds (r.removeFromTop (20));
-    r.removeFromTop (4);
-    auto labels = r.removeFromBottom (12);
-    juce::ignoreUnused (labels);
+    auto r = getLocalBounds().reduced (8, 2);
+    gain.setBounds (r.removeFromTop (20).reduced (2, 0));
+    r.removeFromTop (6);
+    r.removeFromTop (12);                                 // PAN / PITCH labels
     const int w = r.getWidth() / 4;
-    pan.setBounds (r.removeFromLeft (w));
-    pitch.setBounds (r.removeFromLeft (w));
-    mute.setBounds (r.removeFromLeft (w).withSizeKeepingCentre (jmin (w - 6, 26), 22));
-    solo.setBounds (r.removeFromLeft (w).withSizeKeepingCentre (jmin (w - 6, 26), 22));
+    pan.setBounds (r.removeFromLeft (w).withSizeKeepingCentre (w, jmin (r.getHeight(), w)));
+    pitch.setBounds (r.removeFromLeft (w).withSizeKeepingCentre (w, jmin (r.getHeight(), w)));
+    mute.setBounds (r.removeFromLeft (w).withSizeKeepingCentre (jmin (w - 6, 24), jmin (r.getHeight(), 24)));
+    solo.setBounds (r.removeFromLeft (w).withSizeKeepingCentre (jmin (w - 6, 24), jmin (r.getHeight(), 24)));
 }
 
 void SlotMixer::paint (Graphics& g)
 {
-    g.setColour (Pal::bg);
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
-    g.setColour (Pal::dim);
-    g.setFont (Pal::font (10.0f, true));
-    auto r = getLocalBounds().reduced (4).removeFromBottom (12);
-    const int w = r.getWidth() / 4;
-    g.drawText ("PAN " + String (pan.getValue(), 2), r.removeFromLeft (w), Justification::centred);
-    g.drawText (String (pitch.getValue(), 1) + " st", r.removeFromLeft (w), Justification::centred);
+    auto r = getLocalBounds().reduced (8, 2);
+    r.removeFromTop (26);
+    auto labels = r.removeFromTop (12);
+    const int w = labels.getWidth() / 4;
+    g.setColour (Pal::red);
+    g.setFont (Pal::font (11.0f, true));
+    g.drawText ("PAN", labels.removeFromLeft (w), Justification::centred);
+    g.drawText ("PITCH", labels.removeFromLeft (w), Justification::centred);
+}
+
+void SlotMixer::paintOverChildren (Graphics& g)
+{
+    g.setColour (Colours::black);
+    g.setFont (Pal::font (13.0f, true));
+    g.drawText (String (gain.getValue(), 1) + " dB", gain.getBounds(), Justification::centred);
 }
 
 //==============================================================================
 SlotPanel::SlotPanel (PulsoProcessor& p) : proc (p), curve (p), mixer (p)
 {
-    addAndMakeVisible (toggle);
     addAndMakeVisible (curve);
     addChildComponent (mixer);
-    toggle.setColour (TextButton::textColourOffId, Pal::accent);
-    toggle.setTooltip ("Switch between the slot's VEL CURVE and its mixer");
-    toggle.onClick = [this]
-    {
-        showMixer = ! showMixer;
-        curve.setVisible (! showMixer);
-        mixer.setVisible (showMixer);
-        toggle.setButtonText (showMixer ? "SLOT " + String (slot + 1) + " MIXER" : "VEL CURVE");
-    };
+    setTooltip ("Use the ^ / v arrows to switch between the slot's VEL CURVE and its mixer (gain, pan, pitch, mute, solo).");
+}
+
+Rectangle<float> SlotPanel::frame() const { return getLocalBounds().toFloat().reduced (1.0f, 9.0f); }
+
+void SlotPanel::flip()
+{
+    showMixer = ! showMixer;
+    curve.setVisible (! showMixer);
+    mixer.setVisible (showMixer);
+    repaint();
 }
 
 void SlotPanel::setSlot (int s)
@@ -193,16 +187,41 @@ void SlotPanel::setSlot (int s)
     slot = s;
     curve.setSlot (s);
     mixer.setSlot (s);
-    if (showMixer) toggle.setButtonText ("SLOT " + String (slot + 1) + " MIXER");
+    repaint();
 }
 
 void SlotPanel::resized()
 {
-    auto r = getLocalBounds();
-    toggle.setBounds (r.removeFromTop (20));
-    r.removeFromTop (3);
+    auto r = frame().toNearestInt().reduced (1);
+    r.removeFromTop (18);
     curve.setBounds (r);
     mixer.setBounds (r);
 }
 
-void SlotPanel::paint (Graphics&) {}
+void SlotPanel::paint (Graphics& g)
+{
+    g.fillAll (Colours::black);
+    const auto f = frame();
+    g.setColour (Pal::redDim);
+    g.drawRoundedRectangle (f.reduced (0.5f), 5.0f, 1.0f);
+
+    g.setColour (Pal::red);
+    g.setFont (Pal::font (15.0f));
+    g.drawText (showMixer ? "SLOT " + String (slot + 1) : String ("VEL CURVE"),
+                f.withHeight (20.0f).translated (0, 2), Justification::centred);
+
+    // chevrons
+    g.setColour (Pal::dim);
+    const float cx = f.getCentreX();
+    Path up, down;
+    up.startNewSubPath (cx - 5, 7); up.lineTo (cx, 3); up.lineTo (cx + 5, 7);
+    down.startNewSubPath (cx - 5, (float) getHeight() - 7); down.lineTo (cx, (float) getHeight() - 3); down.lineTo (cx + 5, (float) getHeight() - 7);
+    g.strokePath (up, PathStrokeType (1.0f));
+    g.strokePath (down, PathStrokeType (1.0f));
+}
+
+void SlotPanel::mouseUp (const MouseEvent& e)
+{
+    if (e.position.y < 10.0f || e.position.y > (float) getHeight() - 10.0f)
+        flip();
+}

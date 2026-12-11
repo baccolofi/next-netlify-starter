@@ -6,12 +6,12 @@ using namespace juce;
 ScopeView::ScopeView (PulsoProcessor& p) : proc (p)
 {
     startTimerHz (30);
-    setTooltip ("Scope: incoming audio with detected hits. Coloured line = accepted hit (colour = FOCUS colour), "
-                "red dashed = rejected by FOCUS/LINK, shaded = HOLD. Click x1/x2/x4 to zoom.");
+    setTooltip ("Scope: incoming waveform with accepted-hit markers. Orange lines = THRESHOLD, light red = HOLD. "
+                "Click x1/x2/x4 to zoom, the MIDI connector opens MIDI OUT.");
 }
 
-Rectangle<float> ScopeView::zoomBox() const { return { (float) getWidth() - 74.0f, 6.0f, 30.0f, 18.0f }; }
-Rectangle<float> ScopeView::midiBox() const { return { (float) getWidth() - 38.0f, 5.0f, 30.0f, 20.0f }; }
+Rectangle<float> ScopeView::zoomBox() const { return { (float) getWidth() - 78.0f, 6.0f, 34.0f, 24.0f }; }
+Rectangle<float> ScopeView::midiBox() const { return { (float) getWidth() - 38.0f, 6.0f, 24.0f, 24.0f }; }
 
 void ScopeView::mouseUp (const MouseEvent& e)
 {
@@ -19,62 +19,78 @@ void ScopeView::mouseUp (const MouseEvent& e)
     else if (midiBox().contains (e.position) && onMidiIconClicked) onMidiIconClicked();
 }
 
+static void drawDinConnector (Graphics& g, Rectangle<float> r, Colour body, float glow)
+{
+    g.setColour (body.interpolatedWith (Colours::white, glow * 0.5f));
+    g.fillEllipse (r);
+    const auto c = r.getCentre();
+    const float rad = r.getWidth() * 0.3f;
+    g.setColour (Colour (0xff2a1a14));
+    for (int i = 0; i < 5; ++i)
+    {
+        const float a = MathConstants<float>::pi * (1.0f + 0.25f * (float) i);   // pins on an arc (screen space)
+        g.fillEllipse (Rectangle<float> (r.getWidth() * 0.13f, r.getWidth() * 0.13f)
+                           .withCentre ({ c.x + rad * std::cos (a), c.y + 1.0f + rad * std::sin (a) * 0.8f }));
+    }
+    g.fillRect (Rectangle<float> (r.getWidth() * 0.16f, r.getWidth() * 0.1f).withCentre ({ c.x, r.getBottom() - r.getWidth() * 0.12f }));
+}
+
 void ScopeView::paint (Graphics& g)
 {
     const auto area = getLocalBounds().toFloat();
     const float w = area.getWidth(), h = area.getHeight(), mid = h * 0.5f;
 
-    g.setGradientFill (ColourGradient (Pal::panel.darker (0.3f), 0, 0, Pal::bg, 0, h, false));
+    g.setGradientFill (ColourGradient (Pal::scopeTop, 0, 0, Pal::scopeBot, 0, h, false));
     g.fillRect (area);
-
-    // grid
-    g.setColour (Pal::line.withAlpha (0.5f));
-    for (int i = 1; i < 12; ++i)
-        g.drawVerticalLine ((int) (w * (float) i / 12.0f), 0.0f, h);
-    g.drawHorizontalLine ((int) mid, 0.0f, w);
+    g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.7f), 0, 0, Colours::transparentBlack, 40, 0, false));
+    g.fillRect (area.withWidth (40.0f));
 
     auto& sb = proc.scope;
     const float sr = sb.sampleRate.load();
-    const double spanSamples = 3.0 * sr;
-    const double samplesPerPx = spanSamples / jmax (1.0f, w);
+    const double samplesPerPx = 3.0 * sr / jmax (1.0f, w);
     const int64 chunks = sb.chunksWritten.load (std::memory_order_acquire);
     const int64 nowSample = chunks * ScopeBuffer::chunkSize;
-    const float gain = (h * 0.46f) * (float) zoom;
-
-    // threshold
-    const float thr = jmin (1.0f, sb.thresholdLin.load()) * gain;
-    g.setColour (Pal::accent.withAlpha (0.35f));
-    const float dash[] = { 4.0f, 4.0f };
-    if (thr < mid)
+    // square-root display: between linear and dB, so transients read as spikes
+    // while quieter ghost notes stay visible; zoom multiplies the gain
+    const float halfH = h * 0.47f;
+    auto disp = [&] (float lin)
     {
-        g.drawDashedLine ({ 0, mid - thr, w, mid - thr }, dash, 2, 1.0f);
-        g.drawDashedLine ({ 0, mid + thr, w, mid + thr }, dash, 2, 1.0f);
-    }
+        const float n = jmin (1.0f, std::sqrt (std::abs (lin) * (float) zoom));
+        return (lin < 0 ? -n : n) * halfH;
+    };
+    const float thr = jmin (mid - 2.0f, disp (sb.thresholdLin.load()));
 
     auto xOf = [&] (int64 sample) { return w - (float) ((double) (nowSample - sample) / samplesPerPx); };
 
-    // hits: hold shading first
+    const bool focusOn = proc.apvts.getRawParameterValue (pid::focusOn)->load() > 0.5f
+                      && proc.apvts.getRawParameterValue (pid::mode)->load() > 0.5f;
+
+    // ---- HOLD shading (under the waveform) ----
     const int64 hw = sb.hitsWritten.load (std::memory_order_acquire);
     const int64 firstHit = jmax<int64> (0, hw - (int64) sb.hits.size());
+    auto extentOf = [&] (const ScopeBuffer::Hit& hit) { return jlimit (6.0f, mid - 10.0f, jmax (thr, disp (hit.peak))); };
     for (int64 k = firstHit; k < hw; ++k)
     {
         const auto hit = sb.hits[(size_t) (k % (int64) sb.hits.size())];
+        if (hit.status != 0) continue;
         const float x = xOf (hit.sample);
-        if (x < -200 || x > w) continue;
         const float hx = (float) (hit.holdSamples / samplesPerPx);
-        g.setColour (Pal::reject.withAlpha (0.10f));
-        g.fillRect (x, 0.0f, jmax (1.0f, hx), h);
+        if (x + hx < 0 || x > w) continue;
+        const float e = extentOf (hit);
+        g.setColour (Pal::hit.withAlpha (0.28f));
+        g.fillRect (x, mid - e, jmax (1.5f, hx), 2.0f * e);
     }
 
-    // waveform
-    const int64 availableChunks = jmin<int64> (chunks, ScopeBuffer::numChunks);
-    Path wave;
-    for (int px = 0; px < (int) w; ++px)
+    // ---- waveform: filled envelope with a light edge ----
+    const int64 available = jmin<int64> (chunks, ScopeBuffer::numChunks);
+    Path top, bottom;
+    bool started = false;
+    for (int px = 0; px <= (int) w; ++px)
     {
         const int64 s0 = nowSample - (int64) ((w - (float) px) * samplesPerPx);
-        const int64 s1 = s0 + (int64) samplesPerPx + 1;
-        const int64 c0 = s0 / ScopeBuffer::chunkSize, c1 = jmax (c0 + 1, s1 / ScopeBuffer::chunkSize);
-        if (c0 < chunks - availableChunks || c0 < 0) continue;
+        const int64 c0 = s0 / ScopeBuffer::chunkSize;
+        const int64 c1 = jmax (c0 + 1, (s0 + (int64) samplesPerPx) / ScopeBuffer::chunkSize);
+        if (c0 < chunks - available || c0 < 0) continue;
 
         float mn = 0.0f, mx = 0.0f;
         for (int64 c = c0; c < c1 && c < chunks; ++c)
@@ -82,74 +98,81 @@ void ScopeView::paint (Graphics& g)
             mn = jmin (mn, sb.mins[(size_t) (c % ScopeBuffer::numChunks)]);
             mx = jmax (mx, sb.maxs[(size_t) (c % ScopeBuffer::numChunks)]);
         }
-        const float y0 = jlimit (0.0f, h, mid - mx * gain);
-        const float y1 = jlimit (0.0f, h, mid - mn * gain);
-        wave.addRectangle ((float) px, y0, 1.0f, jmax (1.0f, y1 - y0));
+        const float yt = jlimit (1.0f, h - 1.0f, mid - disp (mx));
+        const float yb = jlimit (1.0f, h - 1.0f, mid - disp (mn));
+        if (! started) { top.startNewSubPath ((float) px, yt); bottom.startNewSubPath ((float) px, yb); started = true; }
+        else           { top.lineTo ((float) px, yt); bottom.lineTo ((float) px, yb); }
     }
-    g.setColour (Pal::text.withAlpha (0.55f));
-    g.fillPath (wave);
+    if (started)
+    {
+        Path fill (top);
+        // close along the bottom contour, walking backwards
+        Path::Iterator it (bottom);
+        std::vector<Point<float>> pts;
+        while (it.next()) pts.push_back ({ it.x1, it.y1 });
+        for (auto p = pts.rbegin(); p != pts.rend(); ++p) fill.lineTo (*p);
+        fill.closeSubPath();
+        g.setColour (Pal::wave);
+        g.fillPath (fill);
+        g.setColour (Pal::waveEdge.withAlpha (0.9f));
+        g.strokePath (top, PathStrokeType (1.0f));
+        g.strokePath (bottom, PathStrokeType (1.0f));
+    }
 
-    // hit markers
+    // centre line and threshold lines
+    g.setColour (Pal::waveEdge.withAlpha (0.85f));
+    g.drawHorizontalLine ((int) mid, 0.0f, w);
+    g.setColour (Pal::thrLine);
+    g.drawHorizontalLine ((int) (mid - thr), 0.0f, w);
+    g.drawHorizontalLine ((int) (mid + thr), 0.0f, w);
+
+    // ---- accepted-hit markers ----
     for (int64 k = firstHit; k < hw; ++k)
     {
         const auto hit = sb.hits[(size_t) (k % (int64) sb.hits.size())];
         const float x = xOf (hit.sample);
-        if (x < -2 || x > w + 2) continue;
+        if (x < -8 || x > w + 8) continue;
 
-        if (hit.status == 0)
+        if (hit.status != 0)
         {
-            const auto c = Pal::focusColour (hit.colour);
-            g.setColour (c);
-            g.drawLine (x, 0.0f, x, h, 1.6f);
-            const float tri = 5.0f + 7.0f * hit.velocity;
-            Path p;
-            p.addTriangle (x - tri, 0.0f, x + tri, 0.0f, x, tri * 1.3f);
-            g.fillPath (p);
-            // velocity bar at the bottom
-            g.setColour (c.withAlpha (0.7f));
-            g.fillRect (x - 1.5f, h - h * 0.22f * hit.velocity, 3.0f, h * 0.22f * hit.velocity);
+            g.setColour (Pal::waveEdge.withAlpha (0.25f));
+            const float d[] = { 2.0f, 3.0f };
+            g.drawDashedLine ({ x, mid - thr, x, mid + thr }, d, 2, 1.0f);
+            continue;
         }
-        else
-        {
-            g.setColour (Pal::reject.withAlpha (0.8f));
-            const float d[] = { 3.0f, 3.0f };
-            g.drawDashedLine ({ x, 8.0f, x, h - 8.0f }, d, 2, 1.0f);
-            g.drawText (hit.status == 1 ? "F" : "L", Rectangle<float> (x + 2, 6, 12, 12), Justification::centredLeft);
-        }
+
+        const auto col = focusOn ? Pal::focusColour (hit.colour) : Pal::hit;
+        const float e = extentOf (hit);
+        g.setColour (col);
+        g.drawLine (x, mid - e, x, mid + e, 1.5f);
+        const float t = 6.0f;
+        Path tri;
+        tri.addTriangle (x - t, mid - e - t * 0.9f, x + t, mid - e - t * 0.9f, x, mid - e + 1.0f);   // pointing down
+        tri.addTriangle (x - t, mid + e + t * 0.9f, x + t, mid + e + t * 0.9f, x, mid + e - 1.0f);   // pointing up
+        g.fillPath (tri);
     }
 
-    // zoom + midi icon
-    g.setFont (Pal::font (12.0f, true));
-    g.setColour (Pal::dim);
-    g.drawText ("x" + String (zoom), zoomBox(), Justification::centred);
+    // ---- zoom + MIDI connector ----
+    g.setColour (Pal::gold.withAlpha (0.85f));
+    g.setFont (Pal::font (17.0f));
+    g.drawText (String::fromUTF8 ("\xc3\x97") + String (zoom), zoomBox(), Justification::centred);
 
     const int mf = proc.midiFlash.load();
     if (mf != lastMidiFlash) { lastMidiFlash = mf; midiGlow = 1.0f; }
-    midiGlow *= 0.85f;
+    midiGlow *= 0.8f;
     const bool midiOn = proc.apvts.getRawParameterValue (pid::midiOut)->load() > 0.5f;
-    auto mb = midiBox();
-    g.setColour ((midiOn ? Pal::accent : Pal::dim).interpolatedWith (Colours::white, midiGlow));
-    g.drawRoundedRectangle (mb.reduced (1.0f), 4.0f, 1.2f);
-    g.setFont (Pal::font (10.0f, true));
-    g.drawText ("MIDI", mb, Justification::centred);
+    drawDinConnector (g, midiBox(), midiOn ? Colour (0xffb8643c) : Colour (0xff5a3426), midiGlow);
 
-    // FOCUS legend
-    const bool focusOn = proc.apvts.getRawParameterValue (pid::focusOn)->load() > 0.5f;
-    const bool studio = proc.apvts.getRawParameterValue (pid::mode)->load() > 0.5f;
+    // ---- FOCUS colour guide ----
     if (focusOn)
     {
         const float pos = proc.apvts.getRawParameterValue (pid::focusPos)->load();
         const float wid = proc.apvts.getRawParameterValue (pid::focusWidth)->load();
-        Rectangle<float> legend (8.0f, h - 12.0f, 160.0f, 6.0f);
-        for (int i = 0; i < 160; ++i)
+        for (int i = 0; i < 140; ++i)
         {
-            const float c = (float) i / 159.0f;
-            const bool in = std::abs (c - pos) <= wid * 0.5f;
-            g.setColour (Pal::focusColour (c).withAlpha (in ? 1.0f : 0.2f));
-            g.fillRect (legend.getX() + (float) i, legend.getY(), 1.0f, legend.getHeight());
+            const float c = (float) i / 139.0f;
+            g.setColour (Pal::focusColour (c).withAlpha (std::abs (c - pos) <= wid * 0.5f ? 0.9f : 0.15f));
+            g.fillRect (10.0f + (float) i, h - 9.0f, 1.0f, 4.0f);
         }
-        g.setColour (Pal::dim);
-        g.setFont (Pal::font (10.0f));
-        g.drawText (studio ? "FOCUS" : "FOCUS (STUDIO only)", Rectangle<float> (172.0f, h - 16.0f, 140.0f, 14.0f), Justification::centredLeft);
     }
 }

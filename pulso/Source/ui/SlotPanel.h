@@ -31,11 +31,12 @@ public:
     void setSlot (int s);
     void resized() override;
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
 
 private:
     PulsoProcessor& proc;
     int slot = 0;
-    juce::Slider gain { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
+    juce::Slider gain { juce::Slider::LinearBar, juce::Slider::NoTextBox };
     juce::Slider pan  { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::Slider pitch{ juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::TextButton mute { "M" }, solo { "S" };
@@ -43,19 +44,22 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> muteA, soloA;
 };
 
-class SlotPanel : public juce::Component
+// Red framed panel that flips between VEL CURVE and the slot mixer with the ^ / v chevrons.
+class SlotPanel : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit SlotPanel (PulsoProcessor&);
     void setSlot (int s);
     void resized() override;
     void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 
 private:
+    juce::Rectangle<float> frame() const;
+    void flip();
     PulsoProcessor& proc;
     int slot = 0;
     bool showMixer = false;
-    juce::TextButton toggle { "VEL CURVE" };
     VelCurveView curve;
     SlotMixer mixer;
 };

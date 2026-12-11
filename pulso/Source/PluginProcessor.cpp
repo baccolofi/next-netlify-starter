@@ -20,12 +20,14 @@ PulsoProcessor::PulsoProcessor()
     instanceName = "PULSO " + String (endpoint->id);
     LinkHub::get().rename (endpoint, instanceName);
 
+    apvts.state.addListener (this);
     startTimer (400);
 }
 
 PulsoProcessor::~PulsoProcessor()
 {
     stopTimer();
+    apvts.state.removeListener (this);
     loaderPool.removeAllJobs (true, 5000);
     LinkHub::get().unregisterEndpoint (endpoint);
 }
@@ -230,7 +232,7 @@ void PulsoProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
     // ---- start fading voices of slots that became inaudible ----
     for (auto& v : voices)
-        if (v.active && v.fadeStep == 0.0f && ! slotAudible (v.slot, P))
+        if (v.active && v.fadeStep <= 0.0f && ! slotAudible (v.slot, P))
             v.fadeStep = 1.0f / (float) (0.005 * sr);
 
     const float* inL = buffer.getReadPointer (0);
@@ -460,6 +462,7 @@ void PulsoProcessor::decide (const DetectedHit& h, int sampleInBlock, const Bloc
     ScopeBuffer::Hit sh;
     sh.sample = scope.getSamplesWritten();
     sh.velocity = vl;
+    sh.peak = Decibels::decibelsToGain (h.peakDb);
     sh.colour = h.colour;
     sh.holdSamples = (int) detector.getHoldSamples();
     sh.status = status;
@@ -564,6 +567,7 @@ void PulsoProcessor::setSlotContent (int slot, std::shared_ptr<const SlotContent
         old = contents[(size_t) slot];
         contents[(size_t) slot] = std::move (c);
     }
+    dirty.store (true);
     if (old != nullptr)
     {
         const SpinLock::ScopedLockType sl (contentLock);
@@ -700,51 +704,105 @@ void PulsoProcessor::timerCallback()
 }
 
 //==============================================================================
-void PulsoProcessor::getStateInformation (MemoryBlock& dest)
+std::unique_ptr<XmlElement> PulsoProcessor::createStateXml()
 {
-    XmlElement root ("PULSO_STATE");
-    root.setAttribute ("version", 1);
+    auto root = std::make_unique<XmlElement> ("PULSO_STATE");
+    root->setAttribute ("version", 1);
 
     if (auto params = apvts.copyState().createXml())
-        root.addChildElement (params.release());
+        root->addChildElement (params.release());
 
-    auto* info = root.createNewChildElement ("INFO");
+    auto* info = root->createNewChildElement ("INFO");
     info->setAttribute ("name", getInstanceName());
     info->setAttribute ("link", getLinkSources().joinIntoString ("|"));
+    info->setAttribute ("preset", presetFile.getFullPathName());
+    info->setAttribute ("dirty", dirty.load());
     for (int s = 0; s < kNumSlots; ++s)
         info->setAttribute ("mask" + String (s), (int) colMask[(size_t) s].load());
 
     for (int s = 0; s < kNumSlots; ++s)
         if (auto c = getSlotContent (s))
-            root.addChildElement (SampleLibrary::toXml (*c, s).release());
-
-    copyXmlToBinary (root, dest);
+            root->addChildElement (SampleLibrary::toXml (*c, s).release());
+    return root;
 }
 
-void PulsoProcessor::setStateInformation (const void* data, int size)
+void PulsoProcessor::applyStateXml (const XmlElement& root)
 {
-    auto root = getXmlFromBinary (data, size);
-    if (root == nullptr || ! root->hasTagName ("PULSO_STATE")) return;
+    if (! root.hasTagName ("PULSO_STATE")) return;
 
-    if (auto* params = root->getChildByName (apvts.state.getType()))
+    if (auto* params = root.getChildByName (apvts.state.getType()))
         apvts.replaceState (ValueTree::fromXml (*params));
 
-    if (auto* info = root->getChildByName ("INFO"))
+    if (auto* info = root.getChildByName ("INFO"))
     {
         setInstanceName (info->getStringAttribute ("name"));
         setLinkSources (StringArray::fromTokens (info->getStringAttribute ("link"), "|", ""));
+        presetFile = File (info->getStringAttribute ("preset"));
         for (int s = 0; s < kNumSlots; ++s)
             colMask[(size_t) s].store ((uint16) info->getIntAttribute ("mask" + String (s), 0x0FFF));
     }
 
     for (int s = 0; s < kNumSlots; ++s) setSlotContent (s, nullptr);
-    for (auto* e : root->getChildWithTagNameIterator ("SLOT"))
+    for (auto* e : root.getChildWithTagNameIterator ("SLOT"))
     {
         const int s = e->getIntAttribute ("index", -1);
         if (isPositiveAndBelow (s, kNumSlots))
             setSlotContent (s, SampleLibrary::fromXml (formatManager, *e));
     }
 }
+
+void PulsoProcessor::getStateInformation (MemoryBlock& dest)
+{
+    copyXmlToBinary (*createStateXml(), dest);
+}
+
+void PulsoProcessor::setStateInformation (const void* data, int size)
+{
+    if (auto root = getXmlFromBinary (data, size))
+    {
+        applyStateXml (*root);
+        dirty.store (root->getChildByName ("INFO") != nullptr && root->getChildByName ("INFO")->getBoolAttribute ("dirty"));
+    }
+}
+
+//==============================================================================
+File PulsoProcessor::getPresetDirectory()
+{
+    auto dir = File::getSpecialLocation (File::userDocumentsDirectory).getChildFile ("Pulso").getChildFile ("Presets");
+    dir.createDirectory();
+    return dir;
+}
+
+bool PulsoProcessor::savePreset (const File& f)
+{
+    const auto target = f.withFileExtension ("pulso");
+    presetFile = target;
+    auto xml = createStateXml();
+    const bool ok = xml->writeTo (target);
+    if (ok) dirty.store (false);
+    return ok;
+}
+
+bool PulsoProcessor::loadPreset (const File& f)
+{
+    auto xml = XmlDocument::parse (f);
+    if (xml == nullptr || ! xml->hasTagName ("PULSO_STATE")) return false;
+    const auto keepName = getInstanceName();
+    const auto keepLinks = getLinkSources();
+    applyStateXml (*xml);
+    setInstanceName (keepName);          // NAME and LINK belong to the track, not the preset
+    setLinkSources (keepLinks);
+    presetFile = f;
+    dirty.store (false);
+    return true;
+}
+
+String PulsoProcessor::getPresetName() const
+{
+    return presetFile == File() ? String ("UNTITLED") : presetFile.getFileNameWithoutExtension().toUpperCase();
+}
+
+File PulsoProcessor::getPresetFile() const { return presetFile; }
 
 //==============================================================================
 AudioProcessorEditor* PulsoProcessor::createEditor() { return new PulsoEditor (*this); }

@@ -52,8 +52,8 @@ public:
         holdSamples = (int64_t) std::lround (holdMs * 0.001 * sr);
         window = std::max (8, windowSamples);
 
-        if (hpfHz != curHpf) { curHpf = hpfHz; hp1.setHighPass (sr, hpfHz); hp2.setHighPass (sr, hpfHz); }
-        if (lpfHz != curLpf) { curLpf = lpfHz; lp1.setLowPass (sr, lpfHz);  lp2.setLowPass (sr, lpfHz); }
+        if (std::abs (hpfHz - curHpf) > 1.0e-3f) { curHpf = hpfHz; hp1.setHighPass (sr, hpfHz); hp2.setHighPass (sr, hpfHz); }
+        if (std::abs (lpfHz - curLpf) > 1.0e-3f) { curLpf = lpfHz; lp1.setLowPass (sr, lpfHz);  lp2.setLowPass (sr, lpfHz); }
     }
 
     // Feed one (mono, input-gained) sample at internal time t.

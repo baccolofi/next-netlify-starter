@@ -4,9 +4,11 @@ Plugin de audio (VST3 / AU / Standalone, hecho con JUCE) que **detecta golpes en
 grabada o en vivo y **dispara samples** para reemplazar, reforzar o añadir capas, siguiendo la dinámica
 del intérprete (acentos y ghost notes). También puede enviar los golpes como **MIDI**.
 
-Es una implementación propia (código, nombre y diseño visual) inspirada en el *concepto* de los
-drum triggers multi-propósito como Retrig MP Trigger de ISINDI. No usa código, arte ni marca de ningún
-producto existente.
+Es una implementación propia (código DSP y de interfaz escrito desde cero) inspirada en Retrig MP
+Trigger de ISINDI. La **disposición y el estilo de la interfaz imitan a Retrig** a propósito (cabecera
+con preset y LIVE / LINK / EXTRA / SAMPLES, tira con matriz + VEL CURVE + cajas azules, scope navy
+y fila de 7 knobs dorados con medidores I/O), pero con nombre y logotipo propios. No contiene código,
+imágenes ni assets del producto original. Es para uso personal: no lo distribuyas con esta interfaz.
 
 ![PULSO UI](docs/pulso-ui.png)
 
@@ -122,7 +124,19 @@ Gestos en la matriz:
 | barra superior | rango de capas |
 | tira de columnas | incluir / excluir capas |
 
-Pasa el ratón por encima de cualquier control para ver su tooltip.
+Interfaz (de arriba abajo):
+
+- **Cabecera**: preset (OPEN / SAVE / SAVE AS; `*` = cambios sin guardar), **LIVE** (en rojo = modo
+  LIVE de 4,2 ms; apagado = STUDIO con look-ahead), **LINK**, **EXTRA** (ARTICULATION, MIDI OUT) y
+  **SAMPLES**.
+- **Tira**: matriz del slot (velocidad en columnas, round robin en filas), TRIM / ART / WAV n / V | R,
+  botones de slot 1–4 (doble clic = mute), VEL CURVE ↔ mezclador del slot (flechas ^ v), y las cajas
+  RR MODE, RR RESET, PHASE, LINK, HPF, LPF, WAVE (clic = escuchar) y NAME.
+- **Scope**: onda de entrada, líneas de umbral, sombreado de HOLD y marcadores de golpe (en color de
+  FOCUS si está activo; discontinuos si FOCUS o LINK los rechazaron). `×N` = zoom, conector = MIDI.
+- **Knobs**: INPUT, THRESHOLD, FOCUS, HOLD, LEVELING, MIX, OUTPUT y medidores I / O.
+
+El botón **?** (abajo a la izquierda) activa los tooltips de cada control.
 
 ## Compilar
 

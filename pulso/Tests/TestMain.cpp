@@ -1,6 +1,7 @@
 // Offline tests for Pulso: synthetic drum signals -> detector / full processor.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 
 using namespace juce;
 
@@ -177,7 +178,9 @@ int snapshot (const File& out)
     p.setInstanceName ("SNARE TOP");
     setParam (p, pid::mode, 1.0f);
     setParam (p, pid::mix, 85.0f);
-    setParam (p, pid::focusOn, 1.0f);
+    setParam (p, pid::threshold, 32.0f);
+    setParam (p, pid::hpf, 58.0f);
+    setParam (p, pid::focusOn, 0.0f);
     setParam (p, pid::focusPos, 0.68f);
     setParam (p, pid::focusWidth, 0.35f);
     setParam (p, pid::leveling, 20.0f);
@@ -191,14 +194,14 @@ int snapshot (const File& out)
     {
         const int at = (int) ((0.1 + 0.25 * k) * SR);
         if (k % 4 == 1 || k % 4 == 3) syn.addSnare (sig, at, k == 7 ? 0.4f : 0.85f);
-        if (k % 2 == 0) syn.addKick (sig, at, 0.35f);                       // kick bleed
-        syn.addHat (sig, at + (int) (0.125 * SR), 0.12f);                   // hat bleed
-        if (k == 4) syn.addSnare (sig, at + (int) (0.06 * SR), 0.06f);      // ghost note
+        if (k % 2 == 0) syn.addKick (sig, at, 0.05f);                       // kick bleed
+        syn.addHat (sig, at + (int) (0.125 * SR), 0.035f);                  // hat bleed
+        if (k == 4) syn.addSnare (sig, at + (int) (0.06 * SR), 0.15f);      // ghost note
     }
     runProcessor (p, sig);
 
     std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
-    ed->setSize (1040, 650);
+    ed->setSize (PulsoEditor::baseW, PulsoEditor::baseH);
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f);
     out.deleteFile();
     FileOutputStream os (out);

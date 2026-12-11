@@ -14,8 +14,10 @@ void ParamForm::addToggle (const String& label, const String& id)
 {
     auto b = std::make_unique<TextButton> (label);
     b->setClickingTogglesState (true);
-    b->setColour (TextButton::buttonOnColourId, Pal::accent);
-    b->setColour (TextButton::textColourOffId, Pal::dim);
+    b->getProperties().set ("outline", (int64) Pal::goldDim.getARGB());
+    b->getProperties().set ("fillOn", (int64) Pal::gold.getARGB());
+    b->setColour (TextButton::textColourOnId, Colours::black);
+    b->setColour (TextButton::textColourOffId, Pal::goldDim);
     bAtt.push_back (std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, id, *b));
     addAndMakeVisible (*b);
     rows.push_back ({ {}, std::move (b), false });
@@ -34,6 +36,7 @@ void ParamForm::addChoice (const String& label, const String& id)
 void ParamForm::addSlider (const String& label, const String& id)
 {
     auto s = std::make_unique<Slider> (Slider::LinearBar, Slider::TextBoxLeft);
+    s->getProperties().set ("barColour", (int64) Pal::goldDim.getARGB());
     sAtt.push_back (std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, *s));
     addAndMakeVisible (*s);
     rows.push_back ({ label, std::move (s), false });
@@ -42,7 +45,8 @@ void ParamForm::addSlider (const String& label, const String& id)
 void ParamForm::addButton (const String& label, std::function<void()> fn)
 {
     auto b = std::make_unique<TextButton> (label);
-    b->setColour (TextButton::textColourOffId, Pal::text);
+    b->getProperties().set ("outline", (int64) Pal::goldDim.getARGB());
+    b->setColour (TextButton::textColourOffId, Pal::gold);
     b->onClick = std::move (fn);
     addAndMakeVisible (*b);
     rows.push_back ({ {}, std::move (b), false });
@@ -65,21 +69,21 @@ void ParamForm::resized()
 
 void ParamForm::paint (Graphics& g)
 {
-    g.fillAll (Pal::panel);
+    g.fillAll (Colour (0xff1c1a16));
     int y = 8;
     for (auto& r : rows)
     {
         if (r.heading)
         {
-            g.setColour (Pal::accent);
+            g.setColour (Pal::gold);
             g.setFont (Pal::font (12.0f, true));
             g.drawText (r.label, 8, y, getWidth() - 16, rowH, Justification::centredLeft);
-            g.setColour (Pal::line);
+            g.setColour (Pal::goldDim.withAlpha (0.4f));
             g.drawHorizontalLine (y + rowH - 3, 8.0f, (float) getWidth() - 8.0f);
         }
         else if (r.label.isNotEmpty())
         {
-            g.setColour (Pal::dim);
+            g.setColour (Pal::goldDim);
             g.setFont (Pal::font (12.0f));
             g.drawText (r.label, 8, y, labelW, rowH, Justification::centredLeft);
         }
