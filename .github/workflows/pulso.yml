@@ -1,0 +1,57 @@
+name: Pulso plugin
+
+on:
+  push:
+    paths: [ "pulso/**", ".github/workflows/pulso.yml" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: macOS
+            config: -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          - os: windows-latest
+            name: Windows
+            config: ""
+          - os: ubuntu-24.04
+            name: Linux
+            config: -DCMAKE_BUILD_TYPE=Release
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: pulso
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -B build ${{ matrix.config }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Run offline tests
+        shell: bash
+        run: |
+          bin=$(find build -type f \( -name PulsoTests -o -name PulsoTests.exe \) -path "*Release*" | head -1)
+          "$bin"
+
+      - name: Collect plugins
+        shell: bash
+        run: |
+          mkdir -p ../dist
+          find build -type d -name "*.vst3" -path "*Release*" -prune -exec cp -R {} ../dist/ \;
+          find build -type d -name "*.component" -path "*Release*" -prune -exec cp -R {} ../dist/ \; || true
+          ls -la ../dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pulso-${{ matrix.name }}
+          path: dist
